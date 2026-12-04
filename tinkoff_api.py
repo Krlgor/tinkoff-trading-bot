@@ -2,9 +2,8 @@ import logging
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 
-from tinkoff.invest import Client, MoneyValue, OrderDirection, OrderType
+from tinkoff.invest import Client, MoneyValue, OrderDirection, OrderType, CandleInterval
 from tinkoff.invest.sandbox.client import SandboxClient
-from tinkoff.invest.utils import now
 
 logger = logging.getLogger(__name__)
 
@@ -26,15 +25,21 @@ class TinkoffAPI:
         return self._client
     
     def get_accounts(self) -> List[Dict]:
-        """Получает список счетов"""
+        """Получает список счетов (для песочницы — через sandbox)"""
         client = self._get_client()
-        response = client.users.get_accounts()
+        if self.use_sandbox:
+            response = client.sandbox.get_sandbox_accounts()
+        else:
+            response = client.users.get_accounts()
         return [{"id": acc.id, "name": acc.name, "type": acc.type} for acc in response.accounts]
     
     def get_portfolio(self, account_id: str) -> Dict:
         """Получает портфель"""
         client = self._get_client()
-        response = client.operations.get_portfolio(account_id=account_id)
+        if self.use_sandbox:
+            response = client.sandbox.get_sandbox_portfolio(account_id=account_id)
+        else:
+            response = client.operations.get_portfolio(account_id=account_id)
         total = response.total_amount_shares
         return {
             "totalAmountShares": {"units": total.units, "nano": total.nano}
@@ -43,7 +48,6 @@ class TinkoffAPI:
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime, interval: str = "1min") -> List[Dict]:
         """Получает свечи"""
         client = self._get_client()
-        from tinkoff.invest import CandleInterval
         interval_map = {
             "1min": CandleInterval.CANDLE_INTERVAL_1_MIN,
             "5min": CandleInterval.CANDLE_INTERVAL_5_MIN,
