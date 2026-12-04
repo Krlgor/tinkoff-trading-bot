@@ -25,7 +25,7 @@ def is_trading_hours() -> bool:
     return start <= now <= end
 
 
-def ensure_account(api_client, telegram_bot) -> str:
+async def ensure_account(api_client, telegram_bot) -> str:
     """Возвращает ID счёта и гарантирует баланс >= 1000 ₽ в песочнице."""
     accounts = api_client.get_accounts()
 
@@ -39,19 +39,23 @@ def ensure_account(api_client, telegram_bot) -> str:
         account_id = accounts[0]["id"]
         logger.info(f"💼 Найден счёт: {account_id}")
 
-    # Проверка и пополнение баланса (работает и для нового, и для существующего счёта)
+    # Проверка и пополнение баланса
     if api_client.use_sandbox:
         pf = api_client.get_portfolio(account_id)
         balance = pf["cash"]
         logger.info(f"💰 Баланс (cash): {balance:.2f} ₽")
+        
         if balance < 100:
             logger.info("💸 Баланс низкий — пополняем на 1000 ₽...")
-            api_client.sandbox_pay_in(account_id, units=1000)
+            payin_result = api_client.sandbox_pay_in(account_id, units=1000)
+            logger.info(f"📋 Ответ SandboxPayIn: {payin_result}")
+            
+            # Проверяем баланс после пополнения
             pf = api_client.get_portfolio(account_id)
-            logger.info(f"✅ Баланс после пополнения: {pf['cash']:.2f} ₽")
-            asyncio.run(telegram_bot.send_message(
-                f"💰 Счёт пополнён до {pf['cash']:.2f} ₽"
-            ))
+            balance = pf["cash"]
+            logger.info(f"✅ Баланс после пополнения: {balance:.2f} ₽")
+            
+            await telegram_bot.send_message(f"💰 Счёт пополнён до {balance:.2f} ₽")
 
     return account_id
 
@@ -59,7 +63,7 @@ def ensure_account(api_client, telegram_bot) -> str:
 async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
     logger.info("🚀 Торговый цикл запущен")
     try:
-        account_id = ensure_account(api_client, telegram_bot)
+        account_id = await ensure_account(api_client, telegram_bot)
     except Exception as e:
         logger.error(f"❌ Ошибка счёта: {e}")
         await telegram_bot.send_message(f"⚠️ Проблема со счётом: {e}")
