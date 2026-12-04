@@ -48,10 +48,8 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
             if is_trading_hours() and telegram_bot.is_trading:
                 logger.info("📈 Анализ рынка...")
                 
-                # Для каждого инструмента из конфигурации
                 for ticker, figi in config.TICKERS.items():
                     try:
-                        # Получаем свечи за последние 2 часа (120 свечей по 1 минуте)
                         now = datetime.utcnow()
                         from_time = now - timedelta(hours=2)
                         
@@ -61,17 +59,14 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                             logger.warning(f"⚠️ Недостаточно данных для {ticker}: {len(candles)} свечей")
                             continue
                         
-                        # Генерируем сигнал
                         signal = strategy.generate_signal(candles)
                         
                         if signal == "BUY":
                             logger.info(f"🎯 Сигнал BUY для {ticker}")
                             
-                            # Проверяем риск-менеджмент
                             current_price = float(candles[-1]["close"]["units"]) + float(candles[-1]["close"]["nano"]) / 10**9
-                            stop_loss_price = current_price * 0.98  # 2% стоп-лосс
+                            stop_loss_price = current_price * 0.98
                             
-                            # Получаем баланс
                             portfolio = api_client.get_portfolio(account_id)
                             total_portfolio_value = float(portfolio.get("totalAmountShares", {}).get("units", 0))
                             
@@ -79,7 +74,6 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                             quantity = int(position_value / current_price)
                             
                             if quantity > 0 and risk_manager.can_open_position(total_portfolio_value, position_value):
-                                # Выставляем заявку
                                 order = api_client.post_order(account_id, figi, quantity, "BUY")
                                 order_id = order.get("orderId", "unknown")
                                 
@@ -95,13 +89,11 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                         
                         elif signal == "SELL":
                             logger.info(f"🎯 Сигнал SELL для {ticker}")
-                            # Здесь можно добавить логику закрытия позиций
                             await telegram_bot.send_message(f"📉 Сигнал SELL для {ticker}")
                         
                     except Exception as e:
                         logger.error(f"❌ Ошибка обработки {ticker}: {e}")
                 
-                # Ждём 5 минут до следующего анализа
                 await asyncio.sleep(300)
             else:
                 await asyncio.sleep(60)
@@ -130,10 +122,7 @@ async def main():
         None,
     )
 
-    # Инициализация API клиента
     api_client = TinkoffAPI(config.TINKOFF_TOKEN, config.USE_SANDBOX)
-    
-    # Инициализация стратегии
     strategy = MovingAverageStrategy(fast_period=10, slow_period=30)
 
     await telegram_bot.send_message(
@@ -143,7 +132,6 @@ async def main():
         "Напишите /start_trade чтобы включить торговлю, /status для отчёта."
     )
 
-    # Параллельно: слушаем Telegram + торговый цикл
     await asyncio.gather(
         telegram_bot.dp.start_polling(telegram_bot.bot),
         trading_loop(telegram_bot, risk_manager, api_client, strategy),
