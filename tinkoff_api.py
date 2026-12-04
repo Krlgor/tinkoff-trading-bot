@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class TinkoffAPI:
-    """REST-клиент Т-Инвестиций API v2 (gRPC-gateway)."""
+    """REST-клиент Т-Инвестиций API v2"""
 
     def __init__(self, token: str, use_sandbox: bool = True):
         self.token = token
@@ -21,6 +21,8 @@ class TinkoffAPI:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
+        # Кеш UID инструментов
+        self._uid_cache: Dict[str, str] = {}
 
     def _post(self, method: str, data: Optional[Dict] = None) -> Dict:
         url = f"{self.base_url}{method}"
@@ -35,21 +37,11 @@ class TinkoffAPI:
             logger.error(f"API ошибка {method}: {e}")
             raise
 
-    # ---------- Счета ----------
     def get_accounts(self) -> List[Dict]:
         r = self._post("/tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts")
         return [{"id": a["id"], "name": a.get("name", "")} for a in r.get("accounts", [])]
 
-    # ---------- Портфель (универсальный метод) ----------
     def get_portfolio(self, account_id: str) -> Dict:
-        """
-        Возвращает портфель в формате:
-        {
-            "cash": 1005000.00,
-            "totalAmountShares": 0.00,
-            "total": 1005000.00
-        }
-        """
         if self.use_sandbox:
             r = self._post(
                 "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPortfolio",
@@ -70,14 +62,8 @@ class TinkoffAPI:
 
         cash = to_float(r.get("totalAmountCurrencies", {}))
         shares = to_float(r.get("totalAmountShares", {}))
+        return {"cash": cash, "totalAmountShares": shares, "total": cash + shares}
 
-        return {
-            "cash": cash,
-            "totalAmountShares": shares,
-            "total": cash + shares,
-        }
-
-    # ---------- Песочница: создание и пополнение ----------
     def open_sandbox_account(self) -> str:
         r = self._post("/tinkoff.public.invest.api.contract.v1.SandboxService/OpenSandboxAccount")
         return r.get("accountId", "")
@@ -91,23 +77,55 @@ class TinkoffAPI:
         logger.info(f"📥 SandboxPayIn ответ: {r}")
         return r
 
-    # ---------- Данные рынка ----------
+    def get_uid_by_figi(self, figi: str) -> str:
+        """Получает UID инструмента по FIGI через FindInstrument"""
+        if figi in self._uid_cache:
+            return self._uid_cache[figi]
+
+        r = self._post(
+            "/tinkoff.public.invest.api.contract.v1.InstrumentsService/FindInstrument",
+            {"query": figi},
+        )
+        instruments = r.get("instruments", [])
+        if not instruments:
+            raise ValueError(f"Инструмент не найден по FIGI: {figi}")
+
+        # Берём первый подходящий (обычно это акция)
+        uid = instruments[0].get("uid", "")
+        if not uid:
+            raise ValueError(f"UID не найден для FIGI: {figi}")
+
+        self._uid_cache[figi] = uid
+        logger.info(f"🔍 UID для {figi}: {uid}")
+        return uid
+
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime,
-                    interval: str = "CANDLE_INTERVAL_1MIN") -> List[Dict]:
+                    interval: str = "CANDLE_INTERVAL_1_MIN") -> List[Dict]:
+        """Получает свечи по инструменту (API v2 использует instrument_id)"""
+        instrument_id = self.get_uid_by_figi(figi)
+
         r = self._post(
             "/tinkoff.public.invest.api.contract.v1.MarketDataService/GetCandles",
-            {"figi": figi,
-             "from": from_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
-             "to": to_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
-             "interval": interval},
+            {
+                "instrumentId": instrument_id,
+                "from": from_time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "to": to_time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "interval": interval,
+            },
         )
         return r.get("candles", [])
 
-    # ---------- Заявки ----------
     def post_order(self, account_id: str, figi: str, quantity: int,
                    direction: str) -> Dict:
+        """Выставляет заявку (API v2 использует instrument_id)"""
+        instrument_id = self.get_uid_by_figi(figi)
         return self._post(
             "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder",
-            {"accountId": account_id, "figi": figi, "quantity": str(quantity),
-             "direction": direction, "orderType": "ORDER_TYPE_MARKET"},
+            {
+                "accountId": account_id,
+                "instrumentId": instrument_id,
+                "quantity": quantity,
+                "direction": direction,
+                "orderType": "ORDER_TYPE_MARKET",
+            },
         )
