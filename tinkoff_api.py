@@ -35,49 +35,63 @@ class TinkoffAPI:
             logger.error(f"API ошибка {method}: {e}")
             raise
 
+    # ---------- Счета ----------
     def get_accounts(self) -> List[Dict]:
         r = self._post("/tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts")
         return [{"id": a["id"], "name": a.get("name", "")} for a in r.get("accounts", [])]
 
-    def get_sandbox_portfolio(self, account_id: str) -> Dict:
-        """Получает портфель песочницы"""
-        r = self._post(
-            "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPortfolio",
-            {"accountId": account_id},
-        )
-        # Извлекаем баланс в рублях
-        currencies = r.get("totalAmountCurrencies", {})
-        shares = r.get("totalAmountShares", {})
-        
+    # ---------- Портфель (универсальный метод) ----------
+    def get_portfolio(self, account_id: str) -> Dict:
+        """
+        Возвращает портфель в формате:
+        {
+            "cash": 1005000.00,
+            "totalAmountShares": 0.00,
+            "total": 1005000.00
+        }
+        """
+        if self.use_sandbox:
+            r = self._post(
+                "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPortfolio",
+                {"accountId": account_id},
+            )
+        else:
+            r = self._post(
+                "/tinkoff.public.invest.api.contract.v1.OperationsService/GetPortfolio",
+                {"accountId": account_id},
+            )
+
         def to_float(mv):
-            units = mv.get("units", "0")
+            if not mv:
+                return 0.0
+            units = mv.get("units", 0)
             nano = mv.get("nano", 0)
             return float(units) + float(nano) / 10**9
-        
+
+        cash = to_float(r.get("totalAmountCurrencies", {}))
+        shares = to_float(r.get("totalAmountShares", {}))
+
         return {
-            "cash": to_float(currencies),
-            "shares": to_float(shares),
-            "total": to_float(currencies) + to_float(shares),
+            "cash": cash,
+            "totalAmountShares": shares,
+            "total": cash + shares,
         }
 
+    # ---------- Песочница: создание и пополнение ----------
     def open_sandbox_account(self) -> str:
         r = self._post("/tinkoff.public.invest.api.contract.v1.SandboxService/OpenSandboxAccount")
         return r.get("accountId", "")
 
     def sandbox_pay_in(self, account_id: str, units: int = 1000) -> Dict:
-        """Пополняет счёт песочницы"""
-        data = {
-            "accountId": account_id,
-            "amount": {"currency": "rub", "units": str(units), "nano": 0}
-        }
-        logger.info(f"📤 Отправляем SandboxPayIn: {data}")
+        logger.info(f"📤 SandboxPayIn: account={account_id}, units={units}")
         r = self._post(
             "/tinkoff.public.invest.api.contract.v1.SandboxService/SandboxPayIn",
-            data,
+            {"accountId": account_id, "amount": {"currency": "rub", "units": str(units), "nano": 0}},
         )
-        logger.info(f"📥 Ответ SandboxPayIn: {r}")
+        logger.info(f"📥 SandboxPayIn ответ: {r}")
         return r
 
+    # ---------- Данные рынка ----------
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime,
                     interval: str = "CANDLE_INTERVAL_1MIN") -> List[Dict]:
         r = self._post(
@@ -89,6 +103,7 @@ class TinkoffAPI:
         )
         return r.get("candles", [])
 
+    # ---------- Заявки ----------
     def post_order(self, account_id: str, figi: str, quantity: int,
                    direction: str) -> Dict:
         return self._post(
