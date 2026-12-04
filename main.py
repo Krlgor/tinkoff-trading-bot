@@ -41,21 +41,22 @@ async def ensure_account(api_client, telegram_bot) -> str:
 
     # Проверка и пополнение баланса
     if api_client.use_sandbox:
-        pf = api_client.get_portfolio(account_id)
+        pf = api_client.get_sandbox_portfolio(account_id)
         balance = pf["cash"]
         logger.info(f"💰 Баланс (cash): {balance:.2f} ₽")
         
         if balance < 100:
             logger.info("💸 Баланс низкий — пополняем на 1000 ₽...")
-            payin_result = api_client.sandbox_pay_in(account_id, units=1000)
-            logger.info(f"📋 Ответ SandboxPayIn: {payin_result}")
-            
-            # Проверяем баланс после пополнения
-            pf = api_client.get_portfolio(account_id)
-            balance = pf["cash"]
-            logger.info(f"✅ Баланс после пополнения: {balance:.2f} ₽")
-            
-            await telegram_bot.send_message(f"💰 Счёт пополнён до {balance:.2f} ₽")
+            try:
+                api_client.sandbox_pay_in(account_id, units=1000)
+                # Проверяем баланс после пополнения
+                pf = api_client.get_sandbox_portfolio(account_id)
+                balance = pf["cash"]
+                logger.info(f"✅ Баланс после пополнения: {balance:.2f} ₽")
+                await telegram_bot.send_message(f"💰 Счёт пополнён до {balance:.2f} ₽")
+            except Exception as e:
+                logger.error(f"❌ Ошибка пополнения: {e}")
+                await telegram_bot.send_message(f"❌ Ошибка пополнения: {e}")
 
     return account_id
 
@@ -64,6 +65,7 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
     logger.info("🚀 Торговый цикл запущен")
     try:
         account_id = await ensure_account(api_client, telegram_bot)
+        logger.info(f"💼 Работаем со счётом: {account_id}")
     except Exception as e:
         logger.error(f"❌ Ошибка счёта: {e}")
         await telegram_bot.send_message(f"⚠️ Проблема со счётом: {e}")
@@ -84,8 +86,8 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                         signal = strategy.generate_signal(candles)
                         if signal == "BUY":
                             price = float(candles[-1]["close"]["units"]) + float(candles[-1]["close"]["nano"]) / 10**9
-                            pf = api_client.get_portfolio(account_id)
-                            total = pf["cash"] + pf["totalAmountShares"]
+                            pf = api_client.get_sandbox_portfolio(account_id)
+                            total = pf["total"]
                             pos_value = total * (config.RISK_PER_TRADE_PERCENT / 100)
                             qty = int(pos_value / price)
                             if qty > 0 and risk_manager.can_open_position(total, pos_value):
