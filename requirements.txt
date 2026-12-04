@@ -2,4 +2,3 @@ aiogram==3.13.1
 pytz
 python-dotenv
 requests
-tinkoff-investments
