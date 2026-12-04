@@ -27,21 +27,18 @@ def is_trading_hours() -> bool:
 
 
 def ensure_account(api_client) -> str:
-    """Возвращает ID счёта. В песочнице — создаёт и пополняет, если счетов нет."""
     accounts = api_client.get_accounts()
     if accounts:
         return accounts[0]["id"]
-
     if api_client.use_sandbox:
-        logger.info("📝 Счетов нет — создаём счёт песочницы...")
+        logger.info("📝 Создаём счёт песочницы...")
         account_id = api_client.open_sandbox_account()
-        logger.info(f"✅ Создан счёт песочницы: {account_id}")
-        logger.info("💰 Пополняем счёт на 1 000 000 ₽...")
+        logger.info(f"✅ Счёт создан: {account_id}")
+        logger.info("💰 Пополняем на 1 000 000 ₽...")
         api_client.sandbox_pay_in(account_id, units=1000000)
         logger.info("✅ Счёт пополнен")
         return account_id
-
-    raise RuntimeError("Нет счетов, а песочница выключена")
+    raise RuntimeError("Нет счетов")
 
 
 async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
@@ -61,20 +58,15 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                 for ticker, figi in config.TICKERS.items():
                     try:
                         now = datetime.utcnow()
-                        candles = api_client.get_candles(
-                            figi, now - timedelta(hours=2), now, "CANDLE_INTERVAL_1MIN"
-                        )
+                        candles = api_client.get_candles(figi, now - timedelta(hours=2), now, "1min")
                         if len(candles) < 30:
                             logger.warning(f"⚠️ Мало данных для {ticker}: {len(candles)}")
                             continue
 
                         signal = strategy.generate_signal(candles)
                         if signal == "BUY":
-                            current_price = float(candles[-1]["close"]["units"]) + float(
-                                candles[-1]["close"]["nano"]
-                            ) / 10**9
+                            current_price = float(candles[-1]["close"]["units"]) + float(candles[-1]["close"]["nano"]) / 10**9
                             stop_loss_price = current_price * 0.98
-
                             portfolio = api_client.get_portfolio(account_id)
                             total_value = float(portfolio.get("totalAmountShares", {}).get("units", 0))
                             position_value = total_value * (config.RISK_PER_TRADE_PERCENT / 100)
@@ -129,10 +121,13 @@ async def main():
         "Напишите /start_trade чтобы включить торговлю, /status для отчёта."
     )
 
-    await asyncio.gather(
-        telegram_bot.dp.start_polling(telegram_bot.bot),
-        trading_loop(telegram_bot, risk_manager, api_client, strategy),
-    )
+    try:
+        await asyncio.gather(
+            telegram_bot.dp.start_polling(telegram_bot.bot),
+            trading_loop(telegram_bot, risk_manager, api_client, strategy),
+        )
+    finally:
+        api_client.close()
 
 
 if __name__ == "__main__":
