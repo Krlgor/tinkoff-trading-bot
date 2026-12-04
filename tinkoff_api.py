@@ -1,13 +1,13 @@
 import logging
 import requests
 from typing import Optional, List, Dict
-from datetime import datetime, timedelta
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
 
 class TinkoffAPI:
-    """Клиент для работы с REST API Т-Инвестиций"""
+    """Клиент для работы с REST API Т-Инвестиций через прямые HTTP-запросы"""
     
     def __init__(self, token: str, use_sandbox: bool = True):
         self.token = token
@@ -55,11 +55,7 @@ class TinkoffAPI:
         return result.get("candles", [])
     
     def post_order(self, account_id: str, figi: str, quantity: int, direction: str, price: Optional[float] = None) -> Dict:
-        """Выставляет заявку
-        
-        direction: "BUY" или "SELL"
-        price: если None, то рыночная заявка
-        """
+        """Выставляет заявку"""
         order_type = "ORDER_TYPE_MARKET" if price is None else "ORDER_TYPE_LIMIT"
         
         data = {
@@ -74,16 +70,4 @@ class TinkoffAPI:
             data["price"] = {"units": str(int(price)), "nano": int((price % 1) * 10**9)}
         
         result = self._request("POST", "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder", data)
-        return result
-    
-    def get_order_state(self, account_id: str, order_id: str) -> Dict:
-        """Получает статус заявки"""
-        result = self._request("POST", "/tinkoff.public.invest.api.contract.v1.OrdersService/GetOrderState",
-                              {"accountId": account_id, "orderId": order_id})
-        return result
-    
-    def cancel_order(self, account_id: str, order_id: str) -> Dict:
-        """Отменяет заявку"""
-        result = self._request("POST", "/tinkoff.public.invest.api.contract.v1.OrdersService/CancelOrder",
-                              {"accountId": account_id, "orderId": order_id})
         return result
