@@ -1,4 +1,4 @@
-tinkoff-investments>=2.0.0
-aiogram>=3.4.0
-pytz>=2024.1
-python-dotenv>=1.0.0
+tinkoff-investments
+aiogram
+pytz
+python-dotenv
