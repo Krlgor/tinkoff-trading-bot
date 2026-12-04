@@ -1,7 +1,7 @@
 import logging
 import requests
 import urllib3
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Optional
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -21,7 +21,6 @@ class TinkoffAPI:
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
-        # Кеш UID инструментов
         self._uid_cache: Dict[str, str] = {}
 
     def _post(self, method: str, data: Optional[Dict] = None) -> Dict:
@@ -35,6 +34,8 @@ class TinkoffAPI:
             return resp.json()
         except requests.RequestException as e:
             logger.error(f"API ошибка {method}: {e}")
+            if hasattr(e, 'response') and e.response is not None:
+                logger.error(f"Ответ API: {e.response.text}")
             raise
 
     def get_accounts(self) -> List[Dict]:
@@ -78,7 +79,7 @@ class TinkoffAPI:
         return r
 
     def get_uid_by_figi(self, figi: str) -> str:
-        """Получает UID инструмента по FIGI через FindInstrument"""
+        """Получает UID инструмента по FIGI"""
         if figi in self._uid_cache:
             return self._uid_cache[figi]
 
@@ -90,7 +91,6 @@ class TinkoffAPI:
         if not instruments:
             raise ValueError(f"Инструмент не найден по FIGI: {figi}")
 
-        # Берём первый подходящий (обычно это акция)
         uid = instruments[0].get("uid", "")
         if not uid:
             raise ValueError(f"UID не найден для FIGI: {figi}")
@@ -101,23 +101,31 @@ class TinkoffAPI:
 
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime,
                     interval: str = "CANDLE_INTERVAL_1_MIN") -> List[Dict]:
-        """Получает свечи по инструменту (API v2 использует instrument_id)"""
+        """Получает свечи по инструменту"""
         instrument_id = self.get_uid_by_figi(figi)
+
+        # Формат RFC3339 с наносекундами (обязательно!)
+        from_str = from_time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{from_time.microsecond * 1000:09d}Z"
+        to_str = to_time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{to_time.microsecond * 1000:09d}Z"
+
+        data = {
+            "instrumentId": instrument_id,
+            "from": from_str,
+            "to": to_str,
+            "interval": interval,
+        }
+
+        logger.info(f"📊 Запрос свечей: {data}")
 
         r = self._post(
             "/tinkoff.public.invest.api.contract.v1.MarketDataService/GetCandles",
-            {
-                "instrumentId": instrument_id,
-                "from": from_time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                "to": to_time.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                "interval": interval,
-            },
+            data,
         )
         return r.get("candles", [])
 
     def post_order(self, account_id: str, figi: str, quantity: int,
                    direction: str) -> Dict:
-        """Выставляет заявку (API v2 использует instrument_id)"""
+        """Выставляет заявку"""
         instrument_id = self.get_uid_by_figi(figi)
         return self._post(
             "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder",
