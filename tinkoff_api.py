@@ -1,9 +1,9 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import List, Dict, Optional
 
 from tinkoff.invest import Client, MoneyValue, OrderDirection, OrderType, CandleInterval
-from tinkoff.invest.sandbox.client import SandboxClient
+from tinkoff.invest.constants import INVEST_GRPC_API_SANDBOX
 
 logger = logging.getLogger(__name__)
 
@@ -18,29 +18,21 @@ class TinkoffAPI:
     
     def _get_client(self):
         if self._client is None:
-            if self.use_sandbox:
-                self._client = SandboxClient(self.token)
-            else:
-                self._client = Client(self.token)
+            # Используем Client с переключением на песочницу через target
+            target = INVEST_GRPC_API_SANDBOX if self.use_sandbox else None
+            self._client = Client(self.token, target=target)
         return self._client
     
     def get_accounts(self) -> List[Dict]:
         """Получает список счетов"""
         client = self._get_client()
-        if self.use_sandbox:
-            # В SandboxClient методы вызываются напрямую
-            response = client.get_sandbox_accounts()
-        else:
-            response = client.users.get_accounts()
+        response = client.users.get_accounts()
         return [{"id": acc.id, "name": acc.name, "type": acc.type} for acc in response.accounts]
     
     def get_portfolio(self, account_id: str) -> Dict:
         """Получает портфель"""
         client = self._get_client()
-        if self.use_sandbox:
-            response = client.get_sandbox_portfolio(account_id=account_id)
-        else:
-            response = client.operations.get_portfolio(account_id=account_id)
+        response = client.operations.get_portfolio(account_id=account_id)
         total = response.total_amount_shares
         return {
             "totalAmountShares": {"units": total.units, "nano": total.nano}
@@ -89,13 +81,13 @@ class TinkoffAPI:
     def open_sandbox_account(self) -> str:
         """Создаёт счёт в песочнице"""
         client = self._get_client()
-        response = client.open_sandbox_account()
+        response = client.sandbox.open_sandbox_account()
         return response.account_id
     
     def sandbox_pay_in(self, account_id: str, units: int = 1000) -> Dict:
         """Пополняет счёт в песочнице на 1000 рублей"""
         client = self._get_client()
-        response = client.sandbox_pay_in(
+        response = client.sandbox.sandbox_pay_in(
             account_id=account_id,
             amount=MoneyValue(currency="rub", units=units, nano=0)
         )
