@@ -6,12 +6,13 @@ logger = logging.getLogger(__name__)
 
 
 class TelegramBot:
-    def __init__(self, token: str, chat_id: str, risk_manager, trading_bot):
+    def __init__(self, token: str, chat_id: str, risk_manager, api_client=None, account_id_getter=None):
         self.bot = Bot(token=token)
         self.dp = Dispatcher()
         self.chat_id = chat_id
         self.risk_manager = risk_manager
-        self.trading_bot = trading_bot
+        self.api_client = api_client
+        self.account_id_getter = account_id_getter  # функция, возвращающая account_id
         self._is_trading = False
 
         self._register_handlers()
@@ -35,13 +36,29 @@ class TelegramBot:
         async def cmd_status(message: types.Message):
             if str(message.chat.id) != self.chat_id:
                 return
+            
+            # Получаем актуальный баланс из API (если доступен)
+            balance_text = "неизвестно"
+            if self.api_client and self.account_id_getter:
+                try:
+                    account_id = self.account_id_getter()
+                    if account_id:
+                        pf = self.api_client.get_portfolio(account_id)
+                        cash = pf.get("cash", 0)
+                        shares = pf.get("totalAmountShares", 0)
+                        total = cash + shares
+                        balance_text = f"{total:,.2f} ₽ (cash: {cash:,.2f} ₽, акции: {shares:,.2f} ₽)"
+                except Exception as e:
+                    logger.error(f"Ошибка получения баланса: {e}")
+                    balance_text = f"ошибка API: {e}"
+            
             status = self.risk_manager.get_status()
             text = (
                 f"📊 СТАТУС БОТА\n\n"
-                f"💰 Дневной P&L: {status['daily_pnl']:+.2f} ₽\n"
+                f"💰 Дневной P&L: {status['daily_pnl']:+,.2f} ₽\n"
                 f"📦 Открытых позиций: {status['open_positions']}\n"
                 f"🤖 Торговля: {'✅ Активна' if self._is_trading else '⏸️ Остановлена'}\n"
-                f"💵 Начальный баланс: {status['initial_balance'] or 0:.2f} ₽"
+                f"💵 Баланс счёта: {balance_text}"
             )
             await message.answer(text)
 
@@ -66,7 +83,6 @@ class TelegramBot:
             if str(message.chat.id) != self.chat_id:
                 return
             self._is_trading = False
-            # Здесь будет логика закрытия всех позиций
             await message.answer(
                 "🛑 ЭКСТРЕННАЯ ОСТАНОВКА\n"
                 "Торговля остановлена. Позиции требуют ручного закрытия."
