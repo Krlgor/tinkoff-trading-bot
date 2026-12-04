@@ -1,4 +1,4 @@
-tinkoff-investments
+git+https://github.com/Tinkoff/invest-python.git
 aiogram
 pytz
 python-dotenv
