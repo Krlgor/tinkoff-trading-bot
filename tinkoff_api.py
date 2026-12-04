@@ -25,10 +25,11 @@ class TinkoffAPI:
         return self._client
     
     def get_accounts(self) -> List[Dict]:
-        """Получает список счетов (для песочницы — через sandbox)"""
+        """Получает список счетов"""
         client = self._get_client()
         if self.use_sandbox:
-            response = client.sandbox.get_sandbox_accounts()
+            # В SandboxClient методы вызываются напрямую
+            response = client.get_sandbox_accounts()
         else:
             response = client.users.get_accounts()
         return [{"id": acc.id, "name": acc.name, "type": acc.type} for acc in response.accounts]
@@ -37,7 +38,7 @@ class TinkoffAPI:
         """Получает портфель"""
         client = self._get_client()
         if self.use_sandbox:
-            response = client.sandbox.get_sandbox_portfolio(account_id=account_id)
+            response = client.get_sandbox_portfolio(account_id=account_id)
         else:
             response = client.operations.get_portfolio(account_id=account_id)
         total = response.total_amount_shares
@@ -88,13 +89,13 @@ class TinkoffAPI:
     def open_sandbox_account(self) -> str:
         """Создаёт счёт в песочнице"""
         client = self._get_client()
-        response = client.sandbox.open_sandbox_account()
+        response = client.open_sandbox_account()
         return response.account_id
     
-    def sandbox_pay_in(self, account_id: str, units: int = 1000000) -> Dict:
-        """Пополняет счёт в песочнице"""
+    def sandbox_pay_in(self, account_id: str, units: int = 1000) -> Dict:
+        """Пополняет счёт в песочнице на 1000 рублей"""
         client = self._get_client()
-        response = client.sandbox.sandbox_pay_in(
+        response = client.sandbox_pay_in(
             account_id=account_id,
             amount=MoneyValue(currency="rub", units=units, nano=0)
         )
