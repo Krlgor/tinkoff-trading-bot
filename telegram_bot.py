@@ -1,7 +1,7 @@
 import logging
+from datetime import datetime
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class TelegramBot:
             if str(message.chat.id) != self.chat_id:
                 await message.answer("⛔ Доступ запрещен")
                 return
-            
+
             text = (
                 "🤖 <b>Торговый бот Gorinvest</b>\n\n"
                 "📊 <b>Стратегия:</b> Moving Average (10/30)\n"
@@ -34,7 +34,8 @@ class TelegramBot:
                 "• /status — статус бота и портфеля\n"
                 "• /start_trade — запустить торговлю\n"
                 "• /stop_trade — остановить торговлю\n"
-                "• /stop_all — экстренная остановка\n\n"
+                "• /stop_all — экстренная остановка\n"
+                "• /help — подробная справка\n\n"
                 "💡 <b>Как это работает:</b>\n"
                 "Бот анализирует рынок каждые 5 минут и открывает позиции при пересечении скользящих средних.\n\n"
                 "⚠️ <b>Важно:</b> Это тестовый режим. Реальные деньги не используются."
@@ -45,7 +46,7 @@ class TelegramBot:
         async def cmd_status(message: types.Message):
             if str(message.chat.id) != self.chat_id:
                 return
-            
+
             # Получаем актуальный баланс из API
             balance_text = "⏳ Загрузка..."
             if self.api_client and self.account_id_getter:
@@ -53,8 +54,8 @@ class TelegramBot:
                     account_id = self.account_id_getter()
                     if account_id:
                         pf = self.api_client.get_portfolio(account_id)
-                        cash = pf.get("cash", 0)
-                        shares = pf.get("totalAmountShares", 0)
+                        cash = pf.get("cash", 0) or 0
+                        shares = pf.get("totalAmountShares", 0) or 0
                         total = cash + shares
                         balance_text = (
                             f"💵 <b>Общий баланс:</b> {total:,.2f} ₽\n"
@@ -64,17 +65,22 @@ class TelegramBot:
                 except Exception as e:
                     logger.error(f"Ошибка получения баланса: {e}")
                     balance_text = f"❌ Ошибка API: {e}"
-            
+
             status = self.risk_manager.get_status()
             trading_status = "✅ Активна" if self._is_trading else "⏸️ Остановлена"
-            
+
+            # ВАЖНО: защищаемся от None
+            initial_balance = status.get("initial_balance") or 0.0
+            daily_pnl = status.get("daily_pnl") or 0.0
+            open_positions = status.get("open_positions") or 0
+
             text = (
                 "📊 <b>СТАТУС БОТА</b>\n\n"
                 f"{balance_text}\n\n"
                 f"📈 <b>Торговля:</b> {trading_status}\n"
-                f"📦 <b>Открытых позиций:</b> {status['open_positions']}\n"
-                f"💰 <b>Дневной P&L:</b> {status['daily_pnl']:+,.2f} ₽\n"
-                f"💵 <b>Начальный баланс:</b> {status.get('initial_balance', 0):,.2f} ₽\n\n"
+                f"📦 <b>Открытых позиций:</b> {open_positions}\n"
+                f"💰 <b>Дневной P&L:</b> {daily_pnl:+,.2f} ₽\n"
+                f"💵 <b>Начальный баланс:</b> {initial_balance:,.2f} ₽\n\n"
                 "🕐 <b>Торговая сессия:</b> Пн-Пт 10:00-18:45 МСК"
             )
             await message.answer(text, parse_mode="HTML")
@@ -83,11 +89,11 @@ class TelegramBot:
         async def cmd_start_trade(message: types.Message):
             if str(message.chat.id) != self.chat_id:
                 return
-            
+
             if self._is_trading:
                 await message.answer("⚠️ Торговля уже активна")
                 return
-            
+
             self._is_trading = True
             text = (
                 "✅ <b>Торговля запущена</b>\n\n"
@@ -103,11 +109,11 @@ class TelegramBot:
         async def cmd_stop_trade(message: types.Message):
             if str(message.chat.id) != self.chat_id:
                 return
-            
+
             if not self._is_trading:
                 await message.answer("⚠️ Торговля уже остановлена")
                 return
-            
+
             self._is_trading = False
             text = (
                 "⏸️ <b>Торговля остановлена</b>\n\n"
@@ -122,7 +128,7 @@ class TelegramBot:
         async def cmd_stop_all(message: types.Message):
             if str(message.chat.id) != self.chat_id:
                 return
-            
+
             self._is_trading = False
             text = (
                 "🛑 <b>ЭКСТРЕННАЯ ОСТАНОВКА</b>\n\n"
@@ -138,7 +144,7 @@ class TelegramBot:
         async def cmd_help(message: types.Message):
             if str(message.chat.id) != self.chat_id:
                 return
-            
+
             text = (
                 "❓ <b>СПРАВКА</b>\n\n"
                 "<b>Основные команды:</b>\n"
@@ -166,12 +172,12 @@ class TelegramBot:
         except Exception as e:
             logger.error(f"Ошибка отправки в Telegram: {e}")
 
-    async def send_trade_notification(self, ticker: str, quantity: int, price: float, 
+    async def send_trade_notification(self, ticker: str, quantity: int, price: float,
                                        order_id: str, direction: str = "BUY"):
         """Отправка уведомления о сделке"""
         emoji = "🟢" if direction == "BUY" else "🔴"
         direction_text = "ПОКУПКА" if direction == "BUY" else "ПРОДАЖА"
-        
+
         text = (
             f"{emoji} <b>НОВАЯ СДЕЛКА</b>\n\n"
             f"📈 <b>{direction_text}</b> {ticker}\n"
