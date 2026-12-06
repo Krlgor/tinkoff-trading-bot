@@ -22,6 +22,11 @@ TICKERS = {
     "SBER": "BBG004730N88",
     "GAZP": "BBG004730RP0",
     "LKOH": "BBG004731032",
+    "VTBR": "BBG004730J55",
+    "ROSN": "BBG004730L18",
+    "MGNT": "BBG004730N29",
+    "NVTK": "BBG004730T29",
+    "YNDX": "BBG004730W88",
 }
 
 # Торговая сессия (МСК)
