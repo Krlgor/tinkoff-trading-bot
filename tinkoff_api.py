@@ -1,7 +1,7 @@
 import logging
 import requests
 import urllib3
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import List, Dict, Optional
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -79,7 +79,6 @@ class TinkoffAPI:
         return r
 
     def get_uid_by_figi(self, figi: str) -> str:
-        """Получает UID инструмента по FIGI"""
         if figi in self._uid_cache:
             return self._uid_cache[figi]
 
@@ -101,10 +100,8 @@ class TinkoffAPI:
 
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime,
                     interval: str = "CANDLE_INTERVAL_1_MIN") -> List[Dict]:
-        """Получает свечи по инструменту"""
         instrument_id = self.get_uid_by_figi(figi)
 
-        # Формат RFC3339 с наносекундами (обязательно!)
         from_str = from_time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{from_time.microsecond * 1000:09d}Z"
         to_str = to_time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{to_time.microsecond * 1000:09d}Z"
 
@@ -125,15 +122,33 @@ class TinkoffAPI:
 
     def post_order(self, account_id: str, figi: str, quantity: int,
                    direction: str) -> Dict:
-        """Выставляет заявку"""
+        """
+        Выставляет заявку.
+        direction: "BUY" или "SELL" (конвертируется в числовой enum)
+        """
         instrument_id = self.get_uid_by_figi(figi)
+        
+        # Конвертируем строку в числовой enum protobuf
+        direction_map = {
+            "BUY": 1,   # ORDER_DIRECTION_BUY
+            "SELL": 2,  # ORDER_DIRECTION_SELL
+        }
+        order_type_map = {
+            "MARKET": 1,  # ORDER_TYPE_MARKET
+            "LIMIT": 2,   # ORDER_TYPE_LIMIT
+        }
+        
+        data = {
+            "accountId": account_id,
+            "instrumentId": instrument_id,
+            "quantity": quantity,
+            "direction": direction_map.get(direction, 1),
+            "orderType": order_type_map.get("MARKET", 1),
+        }
+        
+        logger.info(f"📤 Заявка: {data}")
+        
         return self._post(
             "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder",
-            {
-                "accountId": account_id,
-                "instrumentId": instrument_id,
-                "quantity": quantity,
-                "direction": direction,
-                "orderType": "ORDER_TYPE_MARKET",
-            },
+            data,
         )
