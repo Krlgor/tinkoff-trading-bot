@@ -156,33 +156,33 @@ class TinkoffAPI:
 
     # ---------- Заявки ----------
     def post_order(self, account_id: str, figi: str, quantity: int,
-                   direction: str) -> Dict:
-        """
-        Выставляет заявку.
-        
-        ВАЖНО: API требует числовые значения enum, а не строки!
-        direction: "BUY" -> 1, "SELL" -> 2
-        orderType: "MARKET" -> 1, "LIMIT" -> 2
-        """
-        instrument_id = self.get_uid_by_figi(figi)
-
-        # Конвертируем строку в числовой enum protobuf
-        direction_map = {
-            "BUY": 1,    # ORDER_DIRECTION_BUY
-            "SELL": 2,   # ORDER_DIRECTION_SELL
-        }
-
-        data = {
-            "accountId": account_id,
-            "instrumentId": instrument_id,
-            "quantity": quantity,
-            "direction": direction_map.get(direction, 1),  # ЧИСЛО, не строка!
-            "orderType": 1,  # ORDER_TYPE_MARKET = 1
-        }
-
-        logger.info(f"📤 Заявка: {data}")
-
-        return self._post(
-            "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder",
-            data,
-        )
+               direction: str, price: float = 0.0) -> Dict:
+    """
+    Выставляет заявку.
+    ВАЖНО: API требует поле price даже для MARKET-заявок!
+    """
+    instrument_id = self.get_uid_by_figi(figi)
+    
+    direction_map = {
+        "BUY": 1,
+        "SELL": 2,
+    }
+    
+    data = {
+        "accountId": account_id,
+        "instrumentId": instrument_id,
+        "quantity": quantity,
+        "direction": direction_map.get(direction, 1),
+        "orderType": 1,  # ORDER_TYPE_MARKET
+        "price": {
+            "units": str(int(price)),
+            "nano": int((price % 1) * 10**9)
+        } if price > 0 else {"units": "0", "nano": 0},
+    }
+    
+    logger.info(f"📤 Заявка: {data}")
+    
+    return self._post(
+        "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder",
+        data,
+    )
