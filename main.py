@@ -118,7 +118,7 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                             quantity = int(position_value / current_price)
                             
                             if quantity > 0 and risk_manager.can_open_position(total_value, position_value):
-                                order = api_client.post_order(account_id, figi, quantity, "BUY")
+                                order = api_client.post_order(account_id, figi, quantity, "BUY", price=current_price)
                                 order_id = order.get("orderId", "unknown")
                                 
                                 risk_manager.add_position(order_id)
