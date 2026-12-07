@@ -19,14 +19,13 @@ RISK_PER_TRADE_PERCENT = float(os.getenv("RISK_PER_TRADE_PERCENT", "2.0"))
 
 # Торговые инструменты (FIGI) - начнем с ликвидных
 TICKERS = {
-    "SBER": "BBG004730N88",
-    "GAZP": "BBG004730RP0",
-    "LKOH": "BBG004731032",
-    "VTBR": "BBG004730J55",
-    "ROSN": "BBG004730L18",
-    "MGNT": "BBG004730N29",
-    "NVTK": "BBG004730T29",
-    "YNDX": "BBG004730W88",
+    "SBER": "SBER",
+    "GAZP": "GAZP",
+    "LKOH": "LKOH",
+    "VTBR": "VTBR",
+    "ROSN": "ROSN",
+    "MGNT": "MGNT",
+    "NVTK": "NVTK",
 }
 
 # Торговая сессия (МСК)
