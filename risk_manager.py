@@ -14,8 +14,8 @@ class RiskManager:
         self.max_open_positions = config.MAX_OPEN_POSITIONS
         self.risk_per_trade_percent = config.RISK_PER_TRADE_PERCENT
 
-        # Состояние
-        self.initial_balance: float = 0.0  # ВАЖНО: инициализируем 0.0, а не None
+        # Состояние — ВАЖНО: инициализируем 0.0, а не None
+        self.initial_balance: float = 0.0
         self.daily_pnl: float = 0.0
         self.open_positions: Set[str] = set()
         self.last_trade_date: date = date.today()
