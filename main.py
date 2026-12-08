@@ -15,7 +15,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Глобальные переменные для доступа из telegram_bot
 _current_account_id = None
 _api_client = None
 
@@ -75,6 +74,86 @@ async def ensure_account(api_client, telegram_bot) -> str:
     return account_id
 
 
+async def check_and_close_positions(api_client, account_id, telegram_bot, risk_manager):
+    """Проверяет открытые позиции и закрывает по SELL-сигналу или stop-loss"""
+    try:
+        positions = api_client.get_positions(account_id)
+        logger.info(f"📋 Проверка позиций: найдено {len(positions)}")
+        
+        for pos in positions:
+            pos_uid = pos["instrumentUid"]
+            pos_quantity = pos["quantity"]
+            avg_price = pos["averagePrice"]
+            
+            # Находим тикер по UID
+            ticker = None
+            figi = None
+            for t, f in config.TICKERS.items():
+                uid = api_client.get_uid_by_figi(f)
+                if uid == pos_uid:
+                    ticker = t
+                    figi = f
+                    break
+            
+            if not ticker:
+                logger.warning(f"⚠️ Не найден тикер для UID: {pos_uid}")
+                continue
+            
+            # Получаем текущую цену
+            now = datetime.utcnow()
+            candles = api_client.get_candles(figi, now - timedelta(hours=2), now, "CANDLE_INTERVAL_1_MIN")
+            
+            if not candles:
+                continue
+            
+            current_price = float(candles[-1]["close"]["units"]) + float(candles[-1]["close"]["nano"]) / 10**9
+            
+            # Проверяем stop-loss (2% от цены покупки)
+            stop_loss_price = avg_price * 0.98
+            
+            if current_price <= stop_loss_price:
+                logger.info(f"🛑 Stop-loss для {ticker}: текущая {current_price:.2f} <= {stop_loss_price:.2f}")
+                
+                # Закрываем позицию
+                api_client.post_order(account_id, figi, pos_quantity, "SELL", price=current_price)
+                risk_manager.remove_position(pos_uid)
+                
+                pnl = (current_price - avg_price) * pos_quantity
+                risk_manager.update_daily_pnl(pnl)
+                
+                logger.info(f"✅ Закрыта позиция {ticker}: {pos_quantity} лотов @ {current_price:.2f} ₽, P&L: {pnl:+.2f} ₽")
+                
+                await telegram_bot.send_message(
+                    f"🛑 Stop-loss {ticker}\n"
+                    f"Продано {pos_quantity} лотов @ {current_price:.2f} ₽\n"
+                    f"P&L: {pnl:+.2f} ₽"
+                )
+                continue
+            
+            # Проверяем SELL-сигнал
+            signal = strategy.generate_signal(candles)
+            if signal == "SELL":
+                logger.info(f"📉 SELL-сигнал для {ticker}")
+                
+                # Закрываем позицию
+                api_client.post_order(account_id, figi, pos_quantity, "SELL", price=current_price)
+                risk_manager.remove_position(pos_uid)
+                
+                pnl = (current_price - avg_price) * pos_quantity
+                risk_manager.update_daily_pnl(pnl)
+                
+                logger.info(f"✅ Закрыта позиция {ticker}: {pos_quantity} лотов @ {current_price:.2f} ₽, P&L: {pnl:+.2f} ₽")
+                
+                await telegram_bot.send_message(
+                    f"📉 SELL {ticker}\n"
+                    f"Продано {pos_quantity} лотов @ {current_price:.2f} ₽\n"
+                    f"P&L: {pnl:+.2f} ₽"
+                )
+    
+    except Exception as e:
+        logger.error(f"❌ Ошибка проверки позиций: {e}")
+
+
 async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
     logger.info("🚀 Торговый цикл запущен")
     
@@ -91,6 +170,10 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
             if is_trading_hours() and telegram_bot.is_trading:
                 logger.info("📈 Анализ рынка...")
                 
+                # Сначала проверяем и закрываем позиции
+                await check_and_close_positions(api_client, account_id, telegram_bot, risk_manager)
+                
+                # Затем анализируем рынок для новых покупок
                 for ticker, figi in config.TICKERS.items():
                     try:
                         now = datetime.utcnow()
@@ -131,10 +214,6 @@ async def trading_loop(telegram_bot, risk_manager, api_client, strategy):
                                     f"Stop Loss: {stop_loss_price:.2f} ₽\n"
                                     f"Order ID: {order_id}"
                                 )
-                        
-                        elif signal == "SELL":
-                            logger.info(f"🎯 Сигнал SELL для {ticker}")
-                            await telegram_bot.send_message(f"📉 Сигнал SELL для {ticker}")
                         
                     except Exception as e:
                         logger.error(f"❌ Ошибка обработки {ticker}: {e}")
