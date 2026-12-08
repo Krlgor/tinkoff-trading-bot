@@ -68,6 +68,34 @@ class TinkoffAPI:
         shares = to_float(r.get("totalAmountShares", {}))
         return {"cash": cash, "totalAmountShares": shares, "total": cash + shares}
 
+    def get_positions(self, account_id: str) -> List[Dict]:
+        """Получает список открытых позиций"""
+        if self.use_sandbox:
+            r = self._post(
+                "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPositions",
+                {"accountId": account_id},
+            )
+        else:
+            r = self._post(
+                "/tinkoff.public.invest.api.contract.v1.OperationsService/GetPositions",
+                {"accountId": account_id},
+            )
+        
+        positions = []
+        for pos in r.get("securities", []):
+            quantity = pos.get("quantity", 0)
+            if quantity > 0:  # Только длинные позиции
+                avg_price = pos.get("averagePositionPrice", {})
+                avg_price_float = float(avg_price.get("units", 0)) + float(avg_price.get("nano", 0)) / 10**9
+                positions.append({
+                    "figi": pos.get("figi", ""),
+                    "instrumentUid": pos.get("instrumentUid", ""),
+                    "quantity": quantity,
+                    "averagePrice": avg_price_float,
+                    "ticker": pos.get("instrumentUid", ""),  # Будем искать по UID
+                })
+        return positions
+
     def open_sandbox_account(self) -> str:
         r = self._post("/tinkoff.public.invest.api.contract.v1.SandboxService/OpenSandboxAccount")
         return r.get("accountId", "")
