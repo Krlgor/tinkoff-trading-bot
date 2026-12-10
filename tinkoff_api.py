@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class TinkoffAPI:
-    """REST-клиент Т-Инвестиций API v2"""
+    """REST-клиент Т-Инвестиций API v2 (gRPC-gateway через /rest/)"""
 
     def __init__(self, token: str, use_sandbox: bool = True):
         self.token = token
@@ -24,6 +24,7 @@ class TinkoffAPI:
         self._uid_cache: Dict[str, str] = {}
 
     def _post(self, method: str, data: Optional[Dict] = None) -> Dict:
+        """POST-запрос к REST API"""
         url = f"{self.base_url}{method}"
         try:
             resp = requests.post(
@@ -31,7 +32,7 @@ class TinkoffAPI:
                 headers=self.headers,
                 json=data or {},
                 timeout=15,
-                verify=False,
+                verify=False,  # для песочницы; на реальном счёте → True
             )
             resp.raise_for_status()
             return resp.json()
@@ -41,11 +42,24 @@ class TinkoffAPI:
                 logger.error(f"Ответ API: {e.response.text}")
             raise
 
+    @staticmethod
+    def _to_float(mv) -> float:
+        """Конвертирует Quotation (units+nano) в float"""
+        if not mv:
+            return 0.0
+        units = mv.get("units", 0)
+        nano = mv.get("nano", 0)
+        return float(units) + float(nano) / 10**9
+
+    # ---------- Счета ----------
     def get_accounts(self) -> List[Dict]:
+        """Получает список счетов"""
         r = self._post("/tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts")
         return [{"id": a["id"], "name": a.get("name", "")} for a in r.get("accounts", [])]
 
+    # ---------- Портфель ----------
     def get_portfolio(self, account_id: str) -> Dict:
+        """Возвращает портфель в формате: {"cash": float, "totalAmountShares": float, "total": float}"""
         if self.use_sandbox:
             r = self._post(
                 "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPortfolio",
@@ -57,19 +71,17 @@ class TinkoffAPI:
                 {"accountId": account_id},
             )
 
-        def to_float(mv):
-            if not mv:
-                return 0.0
-            units = mv.get("units", 0)
-            nano = mv.get("nano", 0)
-            return float(units) + float(nano) / 10**9
-
-        cash = to_float(r.get("totalAmountCurrencies", {}))
-        shares = to_float(r.get("totalAmountShares", {}))
+        cash = self._to_float(r.get("totalAmountCurrencies", {}))
+        shares = self._to_float(r.get("totalAmountShares", {}))
         return {"cash": cash, "totalAmountShares": shares, "total": cash + shares}
 
+    # ---------- Открытые позиции (АКЦИИ) ----------
     def get_positions(self, account_id: str) -> List[Dict]:
-        """Получает список открытых позиций (акций)"""
+        """
+        Получает список открытых позиций по акциям.
+        ВАЖНО: API возвращает quantity и averagePositionPrice как Quotation (объекты),
+        а не числа. Нужно парсить через _to_float.
+        """
         if self.use_sandbox:
             r = self._post(
                 "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPositions",
@@ -81,16 +93,7 @@ class TinkoffAPI:
                 {"accountId": account_id},
             )
 
-        # Логируем сырой ответ для диагностики
         logger.info(f"📥 Сырой ответ GetPositions: {r}")
-
-        def to_float(mv):
-            """Конвертирует Quotation (units+nano) в float"""
-            if not mv:
-                return 0.0
-            units = mv.get("units", 0)
-            nano = mv.get("nano", 0)
-            return float(units) + float(nano) / 10**9
 
         positions = []
         securities = r.get("securities", [])
@@ -98,9 +101,9 @@ class TinkoffAPI:
 
         for pos in securities:
             # ВАЖНО: quantity — это Quotation, а не число!
-            quantity = to_float(pos.get("quantity", {}))
+            quantity = self._to_float(pos.get("quantity", {}))
             if quantity > 0:
-                avg_price = to_float(pos.get("averagePositionPrice", {}))
+                avg_price = self._to_float(pos.get("averagePositionPrice", {}))
                 figi = pos.get("figi", "")
                 uid = pos.get("instrumentUid", "")
                 positions.append({
@@ -114,11 +117,14 @@ class TinkoffAPI:
         logger.info(f"📋 Всего позиций для проверки: {len(positions)}")
         return positions
 
+    # ---------- Песочница: создание и пополнение ----------
     def open_sandbox_account(self) -> str:
+        """Создаёт счёт в песочнице"""
         r = self._post("/tinkoff.public.invest.api.contract.v1.SandboxService/OpenSandboxAccount")
         return r.get("accountId", "")
 
     def sandbox_pay_in(self, account_id: str, units: int = 1000) -> Dict:
+        """Пополняет счёт в песочнице"""
         logger.info(f"📤 SandboxPayIn: account={account_id}, units={units}")
         r = self._post(
             "/tinkoff.public.invest.api.contract.v1.SandboxService/SandboxPayIn",
@@ -127,7 +133,9 @@ class TinkoffAPI:
         logger.info(f"📥 SandboxPayIn ответ: {r}")
         return r
 
+    # ---------- Получение UID инструмента ----------
     def get_uid_by_figi(self, figi: str) -> str:
+        """Получает UID по FIGI через FindInstrument"""
         if figi in self._uid_cache:
             return self._uid_cache[figi]
 
@@ -147,10 +155,16 @@ class TinkoffAPI:
         logger.info(f"🔍 UID для {figi}: {uid}")
         return uid
 
+    # ---------- Свечи ----------
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime,
                     interval: str = "CANDLE_INTERVAL_1_MIN") -> List[Dict]:
+        """
+        Получает свечи по инструменту.
+        interval: CANDLE_INTERVAL_1_MIN, CANDLE_INTERVAL_5_MIN, и т.д.
+        """
         instrument_id = self.get_uid_by_figi(figi)
 
+        # Формат RFC3339 с наносекундами (обязательно для API v2)
         from_str = from_time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{from_time.microsecond * 1000:09d}Z"
         to_str = to_time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{to_time.microsecond * 1000:09d}Z"
 
@@ -169,15 +183,19 @@ class TinkoffAPI:
         )
         return r.get("candles", [])
 
+    # ---------- Заявки ----------
     def post_order(self, account_id: str, figi: str, quantity: int,
                    direction: str, price: float = 0.0) -> Dict:
         """
         Выставляет заявку.
+        
+        ВАЖНО: API требует числовые значения enum и поле price даже для MARKET!
         direction: "BUY" -> 1, "SELL" -> 2
         orderType: MARKET -> 1
         """
         instrument_id = self.get_uid_by_figi(figi)
 
+        # Конвертируем строку в числовой enum protobuf
         direction_map = {"BUY": 1, "SELL": 2}
 
         price_dict = {
@@ -189,8 +207,8 @@ class TinkoffAPI:
             "accountId": account_id,
             "instrumentId": instrument_id,
             "quantity": quantity,
-            "direction": direction_map.get(direction, 1),
-            "orderType": 1,
+            "direction": direction_map.get(direction, 1),  # ЧИСЛО, не строка!
+            "orderType": 1,  # ORDER_TYPE_MARKET = 1
             "price": price_dict,
         }
 
