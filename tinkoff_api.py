@@ -69,7 +69,7 @@ class TinkoffAPI:
         return {"cash": cash, "totalAmountShares": shares, "total": cash + shares}
 
     def get_positions(self, account_id: str) -> List[Dict]:
-        """Получает список открытых позиций"""
+        """Получает список открытых позиций (акций)"""
         if self.use_sandbox:
             r = self._post(
                 "/tinkoff.public.invest.api.contract.v1.SandboxService/GetSandboxPositions",
@@ -80,20 +80,38 @@ class TinkoffAPI:
                 "/tinkoff.public.invest.api.contract.v1.OperationsService/GetPositions",
                 {"accountId": account_id},
             )
-        
+
+        # Логируем сырой ответ для диагностики
+        logger.info(f"📥 Сырой ответ GetPositions: {r}")
+
+        def to_float(mv):
+            """Конвертирует Quotation (units+nano) в float"""
+            if not mv:
+                return 0.0
+            units = mv.get("units", 0)
+            nano = mv.get("nano", 0)
+            return float(units) + float(nano) / 10**9
+
         positions = []
-        for pos in r.get("securities", []):
-            quantity = pos.get("quantity", 0)
-            if quantity > 0:  # Только длинные позиции
-                avg_price = pos.get("averagePositionPrice", {})
-                avg_price_float = float(avg_price.get("units", 0)) + float(avg_price.get("nano", 0)) / 10**9
+        securities = r.get("securities", [])
+        logger.info(f"📥 securities в ответе: {len(securities)} шт.")
+
+        for pos in securities:
+            # ВАЖНО: quantity — это Quotation, а не число!
+            quantity = to_float(pos.get("quantity", {}))
+            if quantity > 0:
+                avg_price = to_float(pos.get("averagePositionPrice", {}))
+                figi = pos.get("figi", "")
+                uid = pos.get("instrumentUid", "")
                 positions.append({
-                    "figi": pos.get("figi", ""),
-                    "instrumentUid": pos.get("instrumentUid", ""),
-                    "quantity": quantity,
-                    "averagePrice": avg_price_float,
-                    "ticker": pos.get("instrumentUid", ""),  # Будем искать по UID
+                    "figi": figi,
+                    "instrumentUid": uid,
+                    "quantity": int(quantity),
+                    "averagePrice": avg_price,
                 })
+                logger.info(f"  📦 Найдена позиция: {figi} (UID={uid}) qty={quantity} avg={avg_price:.2f}")
+
+        logger.info(f"📋 Всего позиций для проверки: {len(positions)}")
         return positions
 
     def open_sandbox_account(self) -> str:
@@ -109,32 +127,24 @@ class TinkoffAPI:
         logger.info(f"📥 SandboxPayIn ответ: {r}")
         return r
 
-    def get_uid_by_figi(self, ticker_or_figi: str) -> str:
-        if ticker_or_figi in self._uid_cache:
-            return self._uid_cache[ticker_or_figi]
+    def get_uid_by_figi(self, figi: str) -> str:
+        if figi in self._uid_cache:
+            return self._uid_cache[figi]
 
         r = self._post(
             "/tinkoff.public.invest.api.contract.v1.InstrumentsService/FindInstrument",
-            {"query": ticker_or_figi},
+            {"query": figi},
         )
         instruments = r.get("instruments", [])
         if not instruments:
-            raise ValueError(f"Инструмент не найден: {ticker_or_figi}")
+            raise ValueError(f"Инструмент не найден по FIGI: {figi}")
 
-        uid = ""
-        for inst in instruments:
-            if inst.get("instrument_kind") == "share":
-                uid = inst.get("uid", "")
-                break
-
+        uid = instruments[0].get("uid", "")
         if not uid:
-            uid = instruments[0].get("uid", "")
+            raise ValueError(f"UID не найден для FIGI: {figi}")
 
-        if not uid:
-            raise ValueError(f"UID не найден для {ticker_or_figi}")
-
-        self._uid_cache[ticker_or_figi] = uid
-        logger.info(f"🔍 UID для {ticker_or_figi}: {uid}")
+        self._uid_cache[figi] = uid
+        logger.info(f"🔍 UID для {figi}: {uid}")
         return uid
 
     def get_candles(self, figi: str, from_time: datetime, to_time: datetime,
@@ -161,12 +171,14 @@ class TinkoffAPI:
 
     def post_order(self, account_id: str, figi: str, quantity: int,
                    direction: str, price: float = 0.0) -> Dict:
+        """
+        Выставляет заявку.
+        direction: "BUY" -> 1, "SELL" -> 2
+        orderType: MARKET -> 1
+        """
         instrument_id = self.get_uid_by_figi(figi)
 
-        direction_map = {
-            "BUY": 1,
-            "SELL": 2,
-        }
+        direction_map = {"BUY": 1, "SELL": 2}
 
         price_dict = {
             "units": str(int(price)),
@@ -182,7 +194,7 @@ class TinkoffAPI:
             "price": price_dict,
         }
 
-        logger.info(f"📤 Заявка: {data}")
+        logger.info(f"📤 Заявка {direction}: {data}")
 
         return self._post(
             "/tinkoff.public.invest.api.contract.v1.OrdersService/PostOrder",
